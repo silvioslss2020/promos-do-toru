@@ -22,7 +22,8 @@ function price(symbols) {
   const first = symbols.slice(at + 1).find(s => /\d/.test(s.text));
   if (!first) return null;
   const sign = symbols[at].text === '$' ? symbols[at] : symbols[at + 1];
-  return { tall: first.bbox.y1 - first.bbox.y0, x: sign.bbox.x1, left: symbols[Math.max(0, at - 1)].bbox.x0, y0: first.bbox.y0, y1: first.bbox.y1 };
+  const raw = symbols.slice(symbols.indexOf(first)).map(s => s.text).join('').replace(/\D/g, '');
+  return { raw, tall: first.bbox.y1 - first.bbox.y0, x: sign.bbox.x1, left: symbols[Math.max(0, at - 1)].bbox.x0, y0: first.bbox.y0, y1: first.bbox.y1 };
 }
 
 const number = text => {
@@ -74,7 +75,7 @@ async function digits(ocr, ink, x0, x1, y0, y1, allowed) {
 // Mercado Livre prints the cents small and raised after the price, so they are read apart.
 async function currentPrice(ocr, canvas, at) {
   const { tall } = at;
-  const ink = inkOf(canvas, at.x + 1, at.y0 - tall * 0.25, tall * 8, tall * 1.5);
+  const ink = inkOf(canvas, at.x + 1, at.y0 - tall * 0.12, tall * 8, tall * 1.37);
   const runs = [];
   for (let x = 0; x < ink.w; x++) {
     let top = -1;
@@ -100,8 +101,11 @@ async function currentPrice(ocr, canvas, at) {
   }
   const read = list => digits(ocr, ink, list[0].x0, list.at(-1).x1, Math.min(...list.map(r => r.top)), Math.max(...list.map(r => r.bottom)), '0123456789.,');
   const main = (await read(whole)).replace(/[.,]$/, '');
+  // Two separate readings have to agree on the price, otherwise only the advertised discount can confirm it.
+  at.sure = at.raw.startsWith(main.split(',')[0].replace(/\D/g, ''));
   if (!cents.length) return number(main);
-  const small = (await read(cents)).replace(/\D/g, '');
+  let small = (await read(cents)).replace(/\D/g, '');
+  if (small.length !== 2 && cents.length === 2) small = ((await read([cents[0]])) + (await read([cents[1]]))).replace(/\D/g, '');
   // Without both digits the price would be wrong, so it is left for the person to type.
   return small.length === 2 && !main.includes(',') ? number(main + ',' + small) : 0;
 }
@@ -166,7 +170,10 @@ async function oldPrice(ocr, canvas, at) {
   return small.length === 2 ? number(reais + ',' + small) : 0;
 }
 
-const SKIP = /vendid|avalia|enviar para|frete|chega|buscar|loja oficial|ver mais|ver como|ver detalhe|mais vend|cupom|parcel|estoque|quantidade|comprar|carrinho|compartilh|patrocinad|\d+\s*x\b|R\$|% ?off|afiliad|ganh|meli|\d\s*\/\s*\d|^\W*(novo|usado)\b/i;
+// Parts of the page that are not the title. Most only count at the start of a line, because words
+// such as "1.83 x 1.83m", "1/2" or "caramelizado" are common inside titles.
+const SKIP = /R\$|%\s*off|\bvendidos?\b|compartilhamento|avaliaç|^\W*(enviar para|frete|chega|receba|buscar|loja oficial|ver |mais vendido|cupom|parcel|em \d+\s*x|estoque|quantidade|comprar|carrinho|compartilh|patrocinad|ganhos|melhor preço|afiliad|meli\b|meios de|devolu)|^\W*(novo|usado)\W*(\||\+|$)|^\W*\d+\s*\/\s*\d+\W*$/i;
+const OPTION = /^[^:]{3,32}:\s/;
 
 // In "1,2l" the letter for liters is often read as the digit 1.
 const liters = t => (/copo|garrafa|caneca|jarra|panela|squeeze|t[eé]rmic|fryer|fritadeira|chaleira|cooler/i.test(t) ? t.replace(/\b(\d,\d)1(?=\s|$)/g, '$1l') : t);
@@ -187,7 +194,9 @@ function interpret(lines, canvas) {
     if (l.bbox.y0 < height * 0.05 || l.bbox.y1 > limit || l.confidence < 60 || SKIP.test(text) || !/[a-zà-ú]{3}/i.test(text)) continue;
     const tall = l.bbox.y1 - l.bbox.y0;
     const last = groups.at(-1);
-    if (last && l.bbox.y0 - last.y1 < tall * 1.1 && Math.abs(l.bbox.x0 - last.x0) < width * 0.05) {
+    const joins = last && l.bbox.y0 - last.y1 < tall * 1.1 && Math.abs(l.bbox.x0 - last.x0) < width * 0.05;
+    if (!joins && OPTION.test(text)) continue;
+    if (joins) {
       last.text += ' ' + text;
       last.y1 = l.bbox.y1;
     } else groups.push({ text, x0: l.bbox.x0, y0: l.bbox.y0, y1: l.bbox.y1 });
@@ -195,13 +204,33 @@ function interpret(lines, canvas) {
   const title = groups.filter(g => g.text.split(' ').length > 2).sort((a, b) => b.text.length - a.text.length)[0];
   let area = null;
   if (main && title && limit - title.y1 > height * 0.12) area = [0, title.y1 + height * 0.01, width, limit - height * 0.01];
-  const side = y => [...canvas.getContext('2d').getImageData(2, Math.round(y), 1, 1).data].slice(0, 3);
+  const top = height * 0.02;
   if (title && title.y0 > height * 0.25) {
-    // Photo at the top of the page: it ends where the color of the left edge changes.
-    const start = side(height * 0.2);
-    let y = Math.round(height * 0.2);
-    while (y < title.y0 && side(y).every((v, i) => Math.abs(v - start[i]) < 5)) y++;
-    area = [0, height * 0.02, width, Math.min(y, title.y0)];
+    const g = canvas.getContext('2d');
+    const px = (x, y) => g.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+    const alike = (a, b) => Math.max(...[0, 1, 2].map(i => Math.abs(a[i] - b[i]))) < 5;
+    // Photo at the top of the page: it ends where the color of the left edge changes or where the page text begins.
+    const first = lines.find(l => l.bbox.y0 > height * 0.2 && l.bbox.y0 < title.y0 && l.bbox.x0 < width * 0.09 && l.confidence > 60 && SKIP.test(l.text.trim()));
+    const end = Math.min(title.y0, first ? first.bbox.y0 : height);
+    const edge = px(2, height * 0.2);
+    let bottom = Math.round(height * 0.2);
+    while (bottom < end && alike(px(2, bottom), edge)) bottom++;
+    let trim = 0;
+    if (Math.min(edge[0], edge[1], edge[2]) >= 252) {
+      // White page around a narrower photo. The rows used stay clear of the buttons drawn over it.
+      const same = (x0, y0, w, h) => { const d = g.getImageData(x0, y0, w, h).data; for (let i = 0; i < d.length; i += 4) if (!alike([d[i], d[i + 1], d[i + 2]], edge)) return false; return true; };
+      const y0 = Math.round(height * 0.09);
+      const rows = Math.round(height * 0.28);
+      while (trim < width * 0.3 && same(trim, y0, 1, rows) && same(width - 1 - trim, y0, 1, rows)) trim++;
+      // The photo is about as tall as the screen is wide, and a blank band separates it from the text below.
+      const blank = y => same(trim, y, width - trim * 2, 1);
+      for (let y = Math.round(width * 0.9), band = 0; y < bottom; y++) {
+        band = blank(y) ? band + 1 : 0;
+        if (band > height * 0.007) bottom = y;
+      }
+      while (bottom > height * 0.25 && blank(bottom - 1)) bottom--;
+    }
+    area = [trim, top, width - trim, bottom];
   }
   return { titulo: title ? liters(title.text).slice(0, 160) : '', main, off: off ? Number(off[1]) : 0, area };
 }
@@ -213,9 +242,11 @@ export async function lerPrint(canvas) {
   const { data } = await ocr.recognize(canvas, {}, { blocks: true, text: false });
   const lines = (data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines)).sort((a, b) => a.bbox.y0 - b.bbox.y0);
   const { titulo, main, off, area } = interpret(lines, canvas);
-  const por = main ? await currentPrice(ocr, canvas, main) : 0;
+  let por = main ? await currentPrice(ocr, canvas, main) : 0;
   let de = por ? await oldPrice(ocr, canvas, main) : 0;
   // The advertised discount has to match, otherwise the old price is left for the person to type.
-  if (de <= por || (off && Math.abs((1 - por / de) * 100 - off) > 1.5)) de = 0;
+  const fits = de > por && off && Math.abs((1 - por / de) * 100 - off) <= 1.5;
+  if (por && !main.sure && !fits) por = 0;
+  if (!por || de <= por || (off && Math.abs((1 - por / de) * 100 - off) > 1.5)) de = 0;
   return { titulo, por, de, area };
 }

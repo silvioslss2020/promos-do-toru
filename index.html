@@ -33,7 +33,8 @@ h2+label{margin-top:0}#chegou{border:2px solid var(--red);border-radius:10px;pad
 #passo{max-width:1048px;margin:0 16px 18px}@media(min-width:1080px){#passo{margin-inline:auto}}.item{display:flex;gap:12px;padding:8px 0}.item i{flex:none;width:30px;height:30px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-style:normal;font-weight:800;line-height:1}.item.ok i{background:#ffbe18;border-color:#ffbe18;color:#0a1f44}.item.ok i::before{content:"✓"}.item b,.item span{display:block;overflow-wrap:anywhere}#addprint{width:100%;margin-top:10px;font-size:17px;min-height:56px}.bar.vazia>div:last-child{display:none}.bar.vazia:has(#aviso:empty):has(#desfazer[hidden]){display:none}
 #ler,#noapp{margin:0 0 18px}
 small{font-size:14px;display:block;margin-top:5px}
-input:not([type=checkbox],[type=radio],[type=file],[type=color]){width:100%;min-height:48px;padding:10px 12px;font:inherit;border:1.5px solid var(--line);border-radius:10px;background:transparent;color:inherit}
+textarea{display:block;resize:none;field-sizing:content;line-height:1.35}
+textarea,input:not([type=checkbox],[type=radio],[type=file],[type=color]){width:100%;min-height:48px;padding:10px 12px;font:inherit;border:1.5px solid var(--line);border-radius:10px;background:transparent;color:inherit}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 button,.pick,.bar a,.sep a{text-decoration:none;font:800 16px/1.2 "Nunito Sans",system-ui,sans-serif;min-height:48px;padding:12px 16px;border-radius:12px;border:2px solid var(--ink);background:transparent;color:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-align:center;margin:0}
 .main,.bar a.main{background:var(--btn);border-color:var(--btn);color:#0a1f44}
@@ -56,7 +57,7 @@ h3{font-size:17px;margin:18px 0 6px}.sep{display:flex;flex-wrap:wrap;gap:8px}.se
 @media(max-width:759px){.l{display:contents}#art{order:1}#dados{order:2}#msg{order:3}#marca{order:4}}
 </style></head><body>
 <header><h1>Gerador de ofertas</h1><button id="nova" type="button">Nova oferta</button></header>
-<div id="versao" hidden><span>Versão 5</span><button type="button" id="atualizar">Atualizar</button></div>
+<div id="versao" hidden><span>Versão 6</span><button type="button" id="atualizar">Atualizar</button></div>
 <section id="passo" hidden><h2 id="passotit"></h2><div class="item" id="ilink"><i></i><div><b></b><span></span></div></div><div class="item" id="iprint"><i></i><div><b></b><span></span></div></div><button type="button" class="main" id="addprint">Adicionar o print do anúncio</button></section>
 <main>
 <div class="l">
@@ -75,7 +76,7 @@ h3{font-size:17px;margin:18px 0 6px}.sep{display:flex;flex-wrap:wrap;gap:8px}.se
 <div id="chegou" hidden><b>O que o outro aplicativo enviou:</b><div id="chegoutxt"></div></div>
 <p id="noapp" hidden><b>1.</b> Tire um print do anúncio e compartilhe com <b>Promo's do Toru</b>. O app lê o título e os preços, e você corta a foto.<br><b>2.</b> No Mercado Livre, toque em Compartilhe e ganhe, em Mais e em <b>Promo's do Toru</b>. O link chega preenchido.</p>
 <div id="ler" hidden><label class="pick main">Preencher com um print do anúncio<input type="file" id="print" accept="image/png,image/jpeg,image/webp"></label><button type="button" id="parar" style="width:100%;margin-top:8px" hidden>Parar leitura</button><small>Tire um print do produto no Mercado Livre com a foto e o preço aparecendo. O Claude lê e preenche. Usa um pouco do seu limite do Claude.</small></div>
-<label for="titulo">Título</label><input id="titulo" maxlength="160" autocomplete="off">
+<label for="titulo">Título</label><textarea id="titulo" rows="2" maxlength="160" autocomplete="off" enterkeyhint="next"></textarea>
 <div class="two"><div><label for="de">Preço antigo</label><input id="de" inputmode="decimal" placeholder="399,00" autocomplete="off"></div><div><label for="por">Preço da oferta</label><input id="por" inputmode="decimal" placeholder="218,40" autocomplete="off"></div></div>
 <div id="erro" role="status"></div>
 <label for="link">Seu link de afiliado</label><input id="link" placeholder="https://meli.la/..." autocomplete="off"><small>Pode colar o texto inteiro que o Mercado Livre copia. Eu separo o link e, em uma oferta nova, preencho também o título e o preço.</small>
@@ -173,7 +174,7 @@ const mudar=()=>{mostrarPasso();mostrarTexto();$('exemplo').hidden=!s.exemplo;$(
 const preencher=()=>{TXT.forEach(i=>$(i).value=s[i]);CHK.forEach(i=>$(i).checked=s[i]);for(const n of['estilo','fit'])for(const r of document.getElementsByName(n))r.checked=r.value===s[n];mudar()};
 const dizer=t=>{$('aviso').textContent=t};
 const achar=t=>{const u=(t.match(/https?:\/\/[^\s<>"]+/)||[])[0];if(u)return u;const m=(t.match(/(?:^|\s)((?:meli\.la|(?:www\.|produto\.)?mercadolivre\.com(?:\.br)?)\/[^\s<>"]+)/i)||[])[1];return m&&'https://'+m};
-TXT.forEach(i=>$(i).addEventListener('input',()=>{const v=$(i).value;if(s.exemplo&&i in VAZIO){s={...s,...VAZIO,[i]:v};preencher()}else{s[i]=v;mudar()}}));
+TXT.forEach(i=>$(i).addEventListener('input',()=>{if(/[\r\n]/.test($(i).value))$(i).value=$(i).value.replace(/\s*[\r\n]+\s*/g,' ');const v=$(i).value;if(s.exemplo&&i in VAZIO){s={...s,...VAZIO,[i]:v};preencher()}else{s[i]=v;mudar()}}));
 const lerTexto=(t,assunto='')=>{if(/cole este texto no buscador/i.test(t))return{link:achar(t)||'',titulo:'',por:''};
   const m=t.match(/^\s*(?:olha o que eu encontrei!?\s*)?([\s\S]+?)(?:\s+-\s+R\$\s*(\d[\d.]*(?:,\d{1,2})?))?\s+no Mercado Livre\b/i),
     preco=m?m[2]:(t.match(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/)||[])[1],resto=assunto.trim()||t.replace(/(?:https?:\/\/|meli\.la\/|(?:www\.|produto\.)?mercadolivre\.com)\S*/gi,'').replace(/\s*-?\s*R\$\s*[\d.,]+/g,'').replace(/\s+/g,' ').trim();

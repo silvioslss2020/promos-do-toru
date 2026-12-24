@@ -25,7 +25,7 @@ section{background:var(--card);border-radius:18px;padding:18px}
 #art>div{padding:14px 18px 18px}
 label,legend{display:block;font-weight:800;margin:14px 0 5px;padding:0}
 #nova{flex:none;white-space:nowrap}legend{padding-top:14px}
-h2+label{margin-top:0}#chegou{border:2px solid var(--red);border-radius:10px;padding:12px;margin-bottom:18px;white-space:pre-wrap;overflow-wrap:anywhere}#versao{color:#fff;text-align:center}#corte{border:0;border-radius:18px;background:var(--card);color:var(--ink);padding:16px;width:min(560px,calc(100vw - 20px));max-height:calc(100dvh - 20px)}#corte::backdrop{background:#000a}#corte h2{margin-bottom:6px}#cortemsg{margin:0 0 10px}
+h2+label{margin-top:0}#chegou{border:2px solid var(--red);border-radius:10px;padding:12px;margin-bottom:18px;white-space:pre-wrap;overflow-wrap:anywhere}#versao{color:#fff;max-width:1080px;margin:-8px auto 6px;padding-inline:16px;display:flex;align-items:center;gap:6px;font-size:14px}#atualizar{border:0;padding:6px 8px;min-height:44px;font-size:14px;text-decoration:underline}#corte{border:0;border-radius:18px;background:var(--card);color:var(--ink);padding:16px;width:min(560px,calc(100vw - 20px));max-height:calc(100dvh - 20px)}#corte::backdrop{background:#000a}#corte h2{margin-bottom:6px}#cortemsg{margin:0 0 10px}
 #quadro{position:relative;width:fit-content;max-width:100%;margin:0 auto 12px;overflow:hidden;touch-action:none;user-select:none}#corteimg{display:block;max-width:100%;max-height:calc(100dvh - 300px)}
 #caixa{position:absolute;border:3px solid #ffbe18;box-shadow:0 0 0 2000px #000a;cursor:move}#caixa i{position:absolute;width:44px;height:44px;display:grid;place-items:center}#caixa i::after{content:"";width:20px;height:20px;border-radius:50%;background:#ffbe18;border:2px solid #0a1f44}
 #caixa i[data-c="00"]{left:-22px;top:-22px}#caixa i[data-c="10"]{right:-22px;top:-22px}#caixa i[data-c="01"]{left:-22px;bottom:-22px}#caixa i[data-c="11"]{right:-22px;bottom:-22px}
@@ -55,6 +55,7 @@ h3{font-size:17px;margin:18px 0 6px}.sep{display:flex;flex-wrap:wrap;gap:8px}.se
 @media(max-width:759px){.l{display:contents}#art{order:1}#dados{order:2}#msg{order:3}#marca{order:4}}
 </style></head><body>
 <header><h1>Gerador de ofertas</h1><button id="nova" type="button">Nova oferta</button></header>
+<div id="versao" hidden><span>Versão 4</span><button type="button" id="atualizar">Atualizar</button></div>
 <main>
 <div class="l">
 <section id="art"><img id="img" alt="Prévia da arte da oferta">
@@ -88,7 +89,6 @@ h3{font-size:17px;margin:18px 0 6px}.sep{display:flex;flex-wrap:wrap;gap:8px}.se
 <small>A marca fica guardada só neste aparelho e continua aqui na próxima oferta.</small></section>
 </div>
 </main>
-<small id="versao" hidden>Versão 3</small>
 <dialog id="corte"><h2>Corte a foto do produto</h2><p id="cortemsg" role="status">Arraste os cantos amarelos.</p><div id="quadro"><img id="corteimg" alt="Imagem para cortar"><div id="caixa"><i data-c="00"></i><i data-c="10"></i><i data-c="01"></i><i data-c="11"></i></div></div><div class="acoes"><button type="button" id="corteinteira">Imagem inteira</button><button type="button" class="main" id="corteok">Usar este corte</button></div><button type="button" id="cortenao">Cancelar</button></dialog>
 <div class="bar"><div class="msg"><p id="aviso" role="status"></p><button type="button" id="desfazer" hidden>Desfazer</button></div><div><button type="button" class="main" id="tudo">Salvar arte e copiar texto</button><a id="grupo" target="_blank" rel="noopener" href="https://chat.whatsapp.com/">Abrir grupo</a></div></div>
 <script>
@@ -163,7 +163,7 @@ const mudar=()=>{mostrarTexto();$('exemplo').hidden=!s.exemplo;$('semlogo').text
 const preencher=()=>{TXT.forEach(i=>$(i).value=s[i]);CHK.forEach(i=>$(i).checked=s[i]);for(const n of['estilo','fit'])for(const r of document.getElementsByName(n))r.checked=r.value===s[n];mudar()};
 const dizer=t=>{$('aviso').textContent=t};
 const achar=t=>{const u=(t.match(/https?:\/\/[^\s<>"]+/)||[])[0];if(u)return u;const m=(t.match(/(?:^|\s)((?:meli\.la|(?:www\.|produto\.)?mercadolivre\.com(?:\.br)?)\/[^\s<>"]+)/i)||[])[1];return m&&'https://'+m};
-TXT.forEach(i=>$(i).addEventListener('input',()=>{s[i]=$(i).value;mudar()}));
+TXT.forEach(i=>$(i).addEventListener('input',()=>{const v=$(i).value;if(s.exemplo&&i in VAZIO){s={...s,...VAZIO,[i]:v};preencher()}else{s[i]=v;mudar()}}));
 const APP='app' in document.documentElement.dataset;
 const lerTexto=(t,assunto='')=>{if(/cole este texto no buscador/i.test(t))return{link:achar(t)||'',titulo:'',por:''};
   const m=t.match(/^\s*(?:olha o que eu encontrei!?\s*)?([\s\S]+?)(?:\s+-\s+R\$\s*(\d[\d.]*(?:,\d{1,2})?))?\s+no Mercado Livre\b/i),
@@ -262,9 +262,19 @@ const iniciar=d=>{let v=d?.s;if(!v)try{v=JSON.parse(localStorage.getItem(KEY))}c
   if(!/^#[0-9a-f]{6}$/i.test(s.cor))s.cor=INI.cor;preencher()};
 const hot=window.claude?.hot;hot?.snapshot?.(()=>({s}));
 if(hot?.ready)hot.ready(iniciar);else iniciar(hot?.data);
+let lendo=false;
 if(APP){downloads={save:async({filename,data})=>{const a=document.createElement('a'),u=URL.createObjectURL(data);a.href=u;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(u),60000)}};$('salvar').hidden=false;
-  if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-  let lendo=false;
+  // Atualiza sozinho: quando uma versão nova assume, guarda a oferta e recarrega assim que ninguém estiver no meio de algo.
+  const sw=navigator.serviceWorker;let toque=0;
+  for(const n of['input','pointerdown'])addEventListener(n,()=>{toque=Date.now()},true);
+  const trocar=()=>{if(lendo||$('corte').open||$('tudo').disabled||(!document.hidden&&Date.now()-toque<4000)){setTimeout(trocar,1000);return}guardar();location.reload()};
+  const procurar=async()=>{const g=await sw.getRegistration();if(!g)return false;await g.update();return !!(g.installing||g.waiting)};
+  if(sw){const tinha=!!sw.controller;let ja=false;sw.addEventListener('controllerchange',()=>{if(tinha&&!ja){ja=true;dizer('Versão nova encontrada. Atualizando.');trocar()}});
+    sw.register('sw.js').then(()=>procurar()).catch(()=>{});document.addEventListener('visibilitychange',()=>{if(!document.hidden)procurar().catch(()=>{})})}
+  $('atualizar').onclick=async()=>{dizer('Procurando uma versão nova.');try{toque=0;if(sw&&await procurar())return;
+      const t=await(await fetch('./?v='+Date.now(),{cache:'no-store'})).text(),v=(t.match(/Versão (\d+)</)||[])[1];
+      if(v&&$('versao').firstElementChild.textContent!=='Versão '+v){toque=0;trocar()}else dizer('Você já está com a versão mais nova.')}
+    catch{dizer('Não consegui procurar. Confira a internet e tente de novo.')}};
   const buscar=async()=>{if(lendo)return;lendo=true;try{
     const q=new URLSearchParams(location.search),veio=q.has('recebido');if(veio)history.replaceState(null,'','./');
     const c=await caches.open('recebido'),r=await c.match('dados'),i=await c.match('imagem');

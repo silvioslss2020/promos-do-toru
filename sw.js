@@ -1,9 +1,9 @@
-const CACHE = 'app-v3';
+const CACHE = 'app-aeb637e7f140';
 const FILES = ['./', 'manifest.webmanifest', 'print.js', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   self.skipWaiting();
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', e => e.waitUntil((async () => {
@@ -30,6 +30,7 @@ async function receive(request) {
 
 async function networkFirst(request) {
   const cache = await caches.open(CACHE);
+  if (new URL(request.url).searchParams.has('v')) return fetch(request);
   const page = request.mode === 'navigate';
   try {
     // Pages skip the browser's own cache so that a new version shows up right away.

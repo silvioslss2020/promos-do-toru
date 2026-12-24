@@ -1,4 +1,4 @@
-const CACHE = 'app-v1';
+const CACHE = 'app-v2';
 const FILES = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -6,31 +6,38 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
 });
 
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  for (const name of await caches.keys()) if (name.startsWith('app-') && name !== CACHE) await caches.delete(name);
+  await self.clients.claim();
+})()));
 
-// Text and images shared from other apps arrive as a POST; the page picks them up from the cache.
+// Text and images shared from other apps arrive as a POST. The page reads them from the cache,
+// and the text also goes in the address in case the cache is not available.
 async function receive(request) {
   const form = await request.formData();
-  const cache = await caches.open('recebido');
-  const text = ['title', 'text', 'url'].map(k => form.get(k)).filter(Boolean);
-  // The longest field holds the full message; add the url only when it is missing there.
-  let message = [...text].sort((a, b) => b.length - a.length)[0] || '';
-  const url = form.get('url');
-  if (url && !message.includes(url)) message += ' ' + url;
-  if (message) await cache.put('texto', new Response(message));
-  const image = form.get('imagem');
-  if (image && image.size) await cache.put('imagem', new Response(image, { headers: { 'content-type': image.type } }));
-  return Response.redirect('./?recebido=1', 303);
+  const data = {};
+  for (const [key, value] of form) if (typeof value === 'string' && value.trim()) data[key] = value;
+  const image = form.getAll('imagem').find(file => file.size);
+  try {
+    const cache = await caches.open('recebido');
+    await cache.put('dados', new Response(JSON.stringify(data)));
+    if (image) await cache.put('imagem', new Response(image, { headers: { 'content-type': image.type } }));
+  } catch (error) {
+    console.error(error);
+  }
+  return Response.redirect('./?' + new URLSearchParams({ ...data, recebido: '1' }), 303);
 }
 
 async function networkFirst(request) {
   const cache = await caches.open(CACHE);
+  const page = request.mode === 'navigate';
   try {
-    const response = await fetch(request);
-    if (response.ok) await cache.put(request, response.clone());
+    // Pages skip the browser's own cache so that a new version shows up right away.
+    const response = page ? await fetch(request.url, { cache: 'no-cache' }) : await fetch(request);
+    if (response.ok) await cache.put(page ? './' : request, response.clone());
     return response;
   } catch (error) {
-    const saved = await cache.match(request, { ignoreSearch: request.mode === 'navigate' });
+    const saved = await cache.match(page ? './' : request);
     if (saved) return saved;
     throw error;
   }

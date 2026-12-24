@@ -25,7 +25,7 @@ section{background:var(--card);border-radius:18px;padding:18px}
 #art>div{padding:14px 18px 18px}
 label,legend{display:block;font-weight:800;margin:14px 0 5px;padding:0}
 #nova{flex:none;white-space:nowrap}legend{padding-top:14px}
-h2+label{margin-top:0}#ler,#noapp{margin:0 0 18px}
+h2+label{margin-top:0}#chegou{border:2px solid var(--red);border-radius:10px;padding:12px;margin-bottom:18px;white-space:pre-wrap;overflow-wrap:anywhere}#versao{color:#fff;text-align:center}#ler,#noapp{margin:0 0 18px}
 small{font-size:14px;display:block;margin-top:5px}
 input:not([type=checkbox],[type=radio],[type=file],[type=color]){width:100%;min-height:48px;padding:10px 12px;font:inherit;border:1.5px solid var(--line);border-radius:10px;background:transparent;color:inherit}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -64,7 +64,8 @@ h3{font-size:17px;margin:18px 0 6px}.sep{display:flex;flex-wrap:wrap;gap:8px}.se
 </div>
 <div class="l">
 <section id="dados"><h2>Dados do produto</h2>
-<p id="noapp" hidden>No Mercado Livre, toque em Compartilhar e escolha <b>Promo's do Toru</b>. O título e o link chegam preenchidos, e o preço também quando o Mercado Livre manda. Para a foto, tire um print, corte só o produto e compartilhe do mesmo jeito. O preço antigo você digita.</p>
+<div id="chegou" hidden><b>O que o outro aplicativo enviou:</b><div id="chegoutxt"></div></div>
+<p id="noapp" hidden>No Mercado Livre, toque em Compartilhar e escolha <b>Promo's do Toru</b>. O link chega preenchido, e o título e o preço também quando o Mercado Livre manda. Para a foto, tire um print, corte só o produto e compartilhe do mesmo jeito. O preço antigo você digita.</p>
 <div id="ler" hidden><label class="pick main">Preencher com um print do anúncio<input type="file" id="print" accept="image/png,image/jpeg,image/webp"></label><button type="button" id="parar" style="width:100%;margin-top:8px" hidden>Parar leitura</button><small>Tire um print do produto no Mercado Livre com a foto e o preço aparecendo. O Claude lê e preenche. Usa um pouco do seu limite do Claude.</small></div>
 <label for="titulo">Título</label><input id="titulo" maxlength="160" autocomplete="off">
 <div class="two"><div><label for="de">Preço antigo</label><input id="de" inputmode="decimal" placeholder="399,00" autocomplete="off"></div><div><label for="por">Preço da oferta</label><input id="por" inputmode="decimal" placeholder="218,40" autocomplete="off"></div></div>
@@ -82,6 +83,7 @@ h3{font-size:17px;margin:18px 0 6px}.sep{display:flex;flex-wrap:wrap;gap:8px}.se
 <small>A marca fica guardada só neste aparelho e continua aqui na próxima oferta.</small></section>
 </div>
 </main>
+<small id="versao" hidden>Versão 2</small>
 <div class="bar"><div class="msg"><p id="aviso" role="status"></p><button type="button" id="desfazer" hidden>Desfazer</button></div><div><button type="button" class="main" id="tudo">Salvar arte e copiar texto</button><a id="grupo" target="_blank" rel="noopener" href="https://chat.whatsapp.com/">Abrir grupo</a></div></div>
 <script>
 {
@@ -153,14 +155,20 @@ const guardar=()=>{try{localStorage.setItem(KEY,JSON.stringify(s))}catch{}};
 const mudar=()=>{mostrarTexto();$('exemplo').hidden=!s.exemplo;$('semlogo').textContent=s.logo?'Remover logo':'Usar o logo da Promo\'s do Toru';clearTimeout(timer);timer=setTimeout(()=>{guardar();desenhar()},150)};
 const preencher=()=>{TXT.forEach(i=>$(i).value=s[i]);CHK.forEach(i=>$(i).checked=s[i]);for(const n of['estilo','fit'])for(const r of document.getElementsByName(n))r.checked=r.value===s[n];mudar()};
 const dizer=t=>{$('aviso').textContent=t};
-const achar=t=>(t.match(/https?:\/\/[^\s<>"]+/)||[])[0];
+const achar=t=>{const u=(t.match(/https?:\/\/[^\s<>"]+/)||[])[0];if(u)return u;const m=(t.match(/(?:^|\s)((?:meli\.la|(?:www\.|produto\.)?mercadolivre\.com(?:\.br)?)\/[^\s<>"]+)/i)||[])[1];return m&&'https://'+m};
 TXT.forEach(i=>$(i).addEventListener('input',()=>{s[i]=$(i).value;mudar()}));
 const APP='app' in document.documentElement.dataset;
-const lerTexto=t=>{const m=t.match(/^\s*(?:olha o que eu encontrei!?\s*)?([\s\S]+?)(?:\s+-\s+R\$\s*(\d[\d.]*(?:,\d{1,2})?))?\s+no Mercado Livre\b/i);return{link:achar(t)||'',titulo:m?m[1].trim().slice(0,160):'',por:m?.[2]?num(m[2]).toFixed(2).replace('.',','):''}};
-const receber=t=>{const d=lerTexto(t);if(!d.link&&!d.titulo)return false;
-  if(d.titulo){antes={...s};if(s.titulo||s.exemplo)s={...s,...VAZIO};s={...s,...d};$('desfazer').hidden=false}else s.link=d.link;
-  preencher();dizer(d.titulo?'Título'+(d.por?', preço':'')+' e link preenchidos. Falta '+lista([!d.por&&'o preço da oferta','o preço antigo',!s.foto&&'a foto'].filter(Boolean))+'.':'Link preenchido.');return true};
-$('link').addEventListener('paste',e=>{const t=e.clipboardData?.getData('text')||'';if(lerTexto(t).titulo&&(s.exemplo||!s.titulo.trim())){e.preventDefault();e.stopImmediatePropagation();receber(t)}});
+const lerTexto=(t,assunto='')=>{const m=t.match(/^\s*(?:olha o que eu encontrei!?\s*)?([\s\S]+?)(?:\s+-\s+R\$\s*(\d[\d.]*(?:,\d{1,2})?))?\s+no Mercado Livre\b/i),
+    preco=m?m[2]:(t.match(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/)||[])[1],resto=assunto.trim()||t.replace(/(?:https?:\/\/|meli\.la\/|(?:www\.|produto\.)?mercadolivre\.com)\S*/gi,'').replace(/\s*-?\s*R\$\s*[\d.,]+/g,'').replace(/\s+/g,' ').trim();
+  return{link:achar(t)||'',titulo:(m?m[1].trim():resto.length>9?resto:'').slice(0,160),por:preco?num(preco).toFixed(2).replace('.',','):''}};
+const receber=(t,assunto)=>{const d=lerTexto(t,assunto);if(!d.link&&!d.titulo)return false;
+  antes={...s};$('desfazer').hidden=false;
+  if(s.exemplo||(d.link&&s.link.trim())||(d.titulo&&s.titulo.trim()))s={...s,...VAZIO};
+  for(const k in d)if(d[k])s[k]=d[k];
+  preencher();
+  const veio=[d.titulo&&'título',d.por&&'preço',d.link&&'link'].filter(Boolean),falta=[!s.titulo.trim()&&'o título',!num(s.por)&&'o preço da oferta',!num(s.de)&&'o preço antigo',!s.link.trim()&&'o link',!s.foto&&'a foto'].filter(Boolean);
+  dizer('Chegou: '+lista(veio)+'.'+(falta.length?' Falta '+lista(falta)+'.':''));return true};
+$('link').addEventListener('paste',e=>{const t=e.clipboardData?.getData('text')||'';if(/no Mercado Livre/i.test(t)&&lerTexto(t).titulo&&(s.exemplo||!s.titulo.trim())){e.preventDefault();e.stopImmediatePropagation();receber(t)}});
 for(const i of['link','convite'])$(i).addEventListener('paste',e=>{const u=achar(e.clipboardData?.getData('text')||'');if(u){e.preventDefault();$(i).value=s[i]=u;mudar()}});
 for(const i of['link','convite'])$(i).addEventListener('change',()=>{const u=achar($(i).value);if(u){$(i).value=s[i]=u;mudar()}});
 CHK.forEach(i=>$(i).addEventListener('change',()=>{s[i]=$(i).checked;mudar()}));
@@ -218,14 +226,26 @@ const iniciar=d=>{let v=d?.s;if(!v)try{v=JSON.parse(localStorage.getItem(KEY))}c
   if(v&&typeof v==='object'&&v.marca!=='2'){if(!v.logo)delete v.logo;if(v.cor==='#c4001d')delete v.cor;delete v.marca}
   if(v&&typeof v==='object'&&(!v.convite||/SEU-CONVITE/.test(v.convite)))delete v.convite;
   if(v&&typeof v==='object')for(const k in INI)if(typeof v[k]===typeof INI[k])s[k]=v[k];
-  if(APP){$('tudo').textContent='Enviar no WhatsApp';$('noapp').hidden=false;$('passos').innerHTML='<li>Toque em <b>Enviar no WhatsApp</b>.</li><li>Escolha o WhatsApp e depois o grupo.</li><li>Confira a arte e a legenda e envie.</li>'}
+  if(APP){$('tudo').textContent='Enviar no WhatsApp';$('noapp').hidden=$('versao').hidden=false;$('passos').innerHTML='<li>Toque em <b>Enviar no WhatsApp</b>.</li><li>Escolha o WhatsApp e depois o grupo.</li><li>Confira a arte e a legenda e envie.</li>'}
   if(!/^#[0-9a-f]{6}$/i.test(s.cor))s.cor=INI.cor;preencher()};
 const hot=window.claude?.hot;hot?.snapshot?.(()=>({s}));
 if(hot?.ready)hot.ready(iniciar);else iniciar(hot?.data);
 if(APP){downloads={save:async({filename,data})=>{const a=document.createElement('a'),u=URL.createObjectURL(data);a.href=u;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(u),60000)}};$('salvar').hidden=false;
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-  if(new URLSearchParams(location.search).has('recebido'))(async()=>{history.replaceState(null,'','./');const c=await caches.open('recebido'),t=await c.match('texto'),i=await c.match('imagem');await caches.delete('recebido');
-    if(t)receber(await t.text());if(i){if(s.exemplo){s={...s,...VAZIO};preencher()}await usarImagem('foto',1400,'image/jpeg',await i.blob())}})().catch(()=>dizer('Não consegui receber o que foi compartilhado.'))}
+  let lendo=false;
+  const buscar=async()=>{if(lendo)return;lendo=true;try{
+    const q=new URLSearchParams(location.search),veio=q.has('recebido');if(veio)history.replaceState(null,'','./');
+    const c=await caches.open('recebido'),r=await c.match('dados'),i=await c.match('imagem');
+    if(r)await c.delete('dados');if(i)await c.delete('imagem');
+    if(!veio&&!r&&!i)return;
+    const d=r?await r.json():Object.fromEntries(q);$('chegou').hidden=true;
+    const textos=[...new Set(['text','url','title'].map(k=>String(d[k]||'').trim()).filter(Boolean))];
+    const tudo=textos.filter((t,n)=>!textos.some((o,m)=>m!==n&&o.includes(t))).join(' ');
+    const ok=tudo?receber(tudo,achar(String(d.title||''))||/no Mercado Livre/i.test(tudo)?'':d.title):false;
+    if(i){if(s.exemplo){s={...s,...VAZIO};preencher()}await usarImagem('foto',1400,'image/jpeg',await i.blob());if(!ok)dizer('Foto recebida.')}
+    if(!ok&&!i){$('chegou').hidden=false;$('chegoutxt').textContent=textos.length?textos.join('\n'):'Nenhum texto e nenhuma imagem.';$('chegou').scrollIntoView({block:'center'});dizer('Não reconheci o que foi compartilhado. Mande um print desta tela.')}
+  }catch(e){dizer('Não consegui receber o que foi compartilhado: '+(e?.message||e))}finally{lendo=false}};
+  buscar();document.addEventListener('visibilitychange',()=>{if(!document.hidden)buscar()});window.addEventListener('pageshow',buscar)}
 window.claude?.use?.('sample').then(async f=>{if(f&&(await f.limits()).images){sample=f;$('ler').hidden=false}}).catch(()=>{});
 window.claude?.use?.('downloads').then(d=>{if(d){downloads=d;$('salvar').hidden=false}}).catch(()=>{});
 }

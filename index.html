@@ -57,7 +57,7 @@ h3{font-size:17px;margin:18px 0 6px}.sep{display:flex;flex-wrap:wrap;gap:8px}.se
 @media(max-width:759px){.l{display:contents}#art{order:1}#dados{order:2}#msg{order:3}#marca{order:4}}
 </style></head><body>
 <header><h1>Gerador de ofertas</h1><button id="nova" type="button">Nova oferta</button></header>
-<div id="versao" hidden><span>Versão 6</span><button type="button" id="atualizar">Atualizar</button></div>
+<div id="versao" hidden><span>Versão 7</span><button type="button" id="atualizar">Atualizar</button></div>
 <section id="passo" hidden><h2 id="passotit"></h2><div class="item" id="ilink"><i></i><div><b></b><span></span></div></div><div class="item" id="iprint"><i></i><div><b></b><span></span></div></div><button type="button" class="main" id="addprint">Adicionar o print do anúncio</button></section>
 <main>
 <div class="l">
@@ -168,8 +168,8 @@ const mostrarPasso=()=>{if(!APP)return;const link=!!achar(s.link),dados=!!(s.tit
   $('passotit').textContent=link&&!s.foto?'Link recebido! Agora falta o print':!s.foto?'Comece a sua oferta':!dados?'Complete os dados':'Agora falta o link';
   item('ilink',link,link?'Link recebido':'Link de afiliado',link?s.link.trim():"No Mercado Livre, toque em Compartilhe e ganhe, em Mais e em Promo's do Toru.");
   const falta=[!s.titulo.trim()&&'o título',!num(s.por)&&'o preço da oferta'].filter(Boolean);
-  item('iprint',s.foto&&dados,s.foto&&dados?'Título, preço e foto prontos':'Título, preços e foto',s.foto?(dados?'':'Falta '+lista(falta)+'. Preencha em Dados do produto.'):'O Mercado Livre não manda isso junto com o link. Tire um print do anúncio, com a foto e os preços aparecendo, e adicione aqui.');
-  $('passo').hidden=!!pronto;$('addprint').hidden=!!s.foto;$('art').hidden=!s.foto;$('noapp').hidden=true;document.querySelector('.bar').classList.toggle('vazia',!s.foto)};
+  item('iprint',s.foto&&dados,s.foto&&dados?'Título, preço e foto prontos':'Título, preços e foto',s.foto?(dados?'':'Falta '+lista(falta)+'. Adicione um print com isso na tela.'):'O Mercado Livre não manda isso junto com o link. Tire um print do anúncio, com a foto e os preços aparecendo, e adicione aqui.');
+  $('passo').hidden=!!pronto;$('addprint').hidden=!!s.foto&&dados;$('art').hidden=!s.foto;$('noapp').hidden=true;document.querySelector('.bar').classList.toggle('vazia',!s.foto)};
 const mudar=()=>{mostrarPasso();mostrarTexto();$('exemplo').hidden=!s.exemplo;$('semlogo').textContent=s.logo?'Remover logo':'Usar o logo da Promo\'s do Toru';clearTimeout(timer);timer=setTimeout(()=>{guardar();desenhar()},150)};
 const preencher=()=>{TXT.forEach(i=>$(i).value=s[i]);CHK.forEach(i=>$(i).checked=s[i]);for(const n of['estilo','fit'])for(const r of document.getElementsByName(n))r.checked=r.value===s[n];mudar()};
 const dizer=t=>{$('aviso').textContent=t};
@@ -205,15 +205,16 @@ $('quadro').addEventListener('pointermove',e=>{if(!pega)return;const dx=(e.clien
 for(const n of['pointerup','pointercancel'])$('quadro').addEventListener(n,()=>{pega=null});
 const abrirCorte=async(f,novaOferta)=>{const u=URL.createObjectURL(f);let i;
   try{i=await carregar(u)}catch{URL.revokeObjectURL(u);dizer('Não consegui abrir essa imagem. Tente uma foto JPG ou PNG, ou um print da tela.');return}
-  if(s.exemplo||(novaOferta&&s.foto)){antes={...s};$('desfazer').hidden=false;s={...s,...VAZIO};preencher()}
+  if(s.exemplo||(novaOferta&&s.foto&&num(s.por))){antes={...s};$('desfazer').hidden=false;s={...s,...VAZIO};preencher()}
   const W=i.naturalWidth,H=i.naturalHeight,tela=H/W>1.5,k=Math.min(1,1400/W),c=document.createElement('canvas');c.width=W*k;c.height=H*k;c.getContext('2d',{willReadFrequently:true}).drawImage(i,0,0,c.width,c.height);
   const janela=$('corte'),vez=abrirCorte.vez=(abrirCorte.vez||0)+1;
   $('corteimg').src=u;cx=tela?[0,.03,1,.45]:[0,0,1,1];mexeu=false;pintar();$('cortemsg').textContent='Arraste os cantos amarelos.';if(!janela.open)janela.showModal();
   if(APP&&tela){$('cortemsg').textContent='Lendo o título e os preços. Enquanto isso, ajuste o corte.';
-    import('./print.js').then(m=>m.lerPrint(c)).then(d=>{if(vez!==abrirCorte.vez)return;const veio=[],real=v=>v.toFixed(2).replace('.',',');
+    import('./print.js').then(m=>m.lerPrint(c)).then(d=>{if(vez!==abrirCorte.vez)return;const veio=[],real=v=>v.toFixed(2).replace('.',','),chave=t=>t.normalize('NFD').replace(/[^a-z0-9]/gi,'').toLowerCase().slice(0,14);
+      if(novaOferta&&d.titulo&&s.titulo.trim()&&chave(d.titulo)!==chave(s.titulo)){antes={...s};$('desfazer').hidden=false;s={...s,...VAZIO,foto:janela.open?'':s.foto}}
       if(d.titulo&&!s.titulo.trim()){s.titulo=d.titulo;veio.push('título')}if(d.por&&!num(s.por)){s.por=real(d.por);veio.push('preço da oferta');if(d.de&&!num(s.de)){s.de=real(d.de);veio.push('preço antigo')}}
       if(d.area&&!mexeu&&janela.open){cx=[d.area[0]/c.width,d.area[1]/c.height,d.area[2]/c.width,d.area[3]/c.height];pintar()}
-      preencher();const t=veio.length?'Li: '+lista(veio)+'. Confira com o anúncio.':'Não li dados novos nesse print.';$('cortemsg').textContent=t;dizer(t)})
+      preencher();const t=!num(s.por)?(veio.length?'Li: '+lista(veio)+'. ':'')+'O preço não apareceu nesse print. Tire outro com o preço na tela e adicione.':d.duvida?'Li: '+lista(veio)+'. Fiquei em dúvida no preço, confira com o anúncio.':veio.length?'Li: '+lista(veio)+'. Confira com o anúncio.':'Não li dados novos nesse print.';$('cortemsg').textContent=t;dizer(t)})
     .catch(()=>{if(vez===abrirCorte.vez){const t='Não consegui ler o print. Preencha o título e os preços à mão.';$('cortemsg').textContent=t;dizer(t)}})}
   const usar=b=>{const w=(b[2]-b[0])*W,h=(b[3]-b[1])*H,z=Math.min(1,1400/Math.max(w,h)),o=document.createElement('canvas');o.width=Math.max(1,w*z);o.height=Math.max(1,h*z);const g=o.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,o.width,o.height);g.drawImage(i,b[0]*W,b[1]*H,w,h,0,0,o.width,o.height);s.foto=o.toDataURL('image/jpeg',.9);guardar();mudar();janela.close()};
   $('corteok').onclick=()=>usar(cx);$('corteinteira').onclick=()=>usar([0,0,1,1]);$('cortenao').onclick=()=>janela.close();

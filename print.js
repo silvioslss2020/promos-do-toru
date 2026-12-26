@@ -15,15 +15,39 @@ async function start() {
   return self.Tesseract.createWorker('por', 1, { workerPath: base + 'worker.min.js', corePath: base, langPath: base, workerBlobURL: false });
 }
 
-// Finds "R$" followed by a number in a line and returns where it is and how tall its digits are.
-function price(symbols) {
+// Finds "R$" followed by a number in a line and returns where it is.
+function price(line) {
+  const symbols = line.words.flatMap(w => w.symbols);
   const at = symbols.findIndex((s, i) => s.text === '$' || (s.text === 'R' && /[$S]/.test(symbols[i + 1]?.text || '')));
   if (at < 0) return null;
-  const first = symbols.slice(at + 1).find(s => /\d/.test(s.text));
-  if (!first) return null;
+  const digit = symbols.findIndex((s, i) => i > at && /\d/.test(s.text));
+  if (digit < 0) return null;
   const sign = symbols[at].text === '$' ? symbols[at] : symbols[at + 1];
-  const raw = symbols.slice(symbols.indexOf(first)).map(s => s.text).join('').replace(/\D/g, '');
-  return { raw, tall: first.bbox.y1 - first.bbox.y0, x: sign.bbox.x1, left: symbols[Math.max(0, at - 1)].bbox.x0, y0: first.bbox.y0, y1: first.bbox.y1 };
+  const raw = symbols.slice(digit).map(s => s.text).join('').replace(/\D/g, '');
+  return { raw, x: sign.bbox.x1, left: symbols[Math.max(0, at - 1)].bbox.x0, y0: line.bbox.y0, y1: line.bbox.y1 };
+}
+
+// Measures the digits by their ink. The boxes that come with the text cannot tell a big price from a small one.
+function measure(canvas, at) {
+  const line = at.y1 - at.y0;
+  const ink = inkOf(canvas, at.x + 1, at.y0, line * 4, line);
+  const run = columns(ink).find(c => c.bottom - c.top > line * 0.4);
+  return run && { ...at, tall: run.bottom - run.top + 1, y0: ink.y + run.top, y1: ink.y + run.bottom };
+}
+
+// Groups of neighboring columns that have ink, with the first and last row used by each.
+function columns(ink) {
+  const runs = [];
+  for (let x = 0; x < ink.w; x++) {
+    let top = -1;
+    let bottom = -1;
+    for (let y = 0; y < ink.h; y++) if (ink.on[y * ink.w + x]) { if (top < 0) top = y; bottom = y; }
+    if (top < 0) continue;
+    const last = runs.at(-1);
+    if (last && last.x1 === x - 1) Object.assign(last, { x1: x, top: Math.min(last.top, top), bottom: Math.max(last.bottom, bottom) });
+    else runs.push({ x0: x, x1: x, top, bottom });
+  }
+  return runs;
 }
 
 const number = text => {
@@ -43,71 +67,114 @@ function inkOf(canvas, x, y, w, h) {
   for (let i = 0; i < light.length; i++) count[light[i] = px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11]++;
   const back = count.indexOf(Math.max(...count));
   const on = light.map(v => (Math.abs(v - back) > 55 ? 1 : 0));
-  return { x, y, w, h, on };
+  return { x, y, w, h, on, gray: light.map(v => 255 - Math.min(255, Math.abs(v - back) * 1.4)) };
 }
 
-// Reads a few digits on their own, enlarged, which is far more reliable than reading them in the page.
-async function digits(ocr, ink, x0, x1, y0, y1, allowed) {
+// Reads a few characters on their own, enlarged, in a few different ways. Returns every answer.
+async function readings(ocr, ink, x0, x1, y0, y1, allowed, gray) {
   const pad = 20;
-  const scale = 56 / (y1 - y0 + 1);
+  const w = x1 - x0 + 1;
+  const h = y1 - y0 + 1;
   const small = document.createElement('canvas');
-  small.width = x1 - x0 + 1;
-  small.height = y1 - y0 + 1;
+  small.width = w;
+  small.height = h;
   const g = small.getContext('2d');
-  const image = g.createImageData(small.width, small.height);
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    const i = ((y - y0) * small.width + x - x0) * 4;
-    image.data[i] = image.data[i + 1] = image.data[i + 2] = ink.on[y * ink.w + x] ? 0 : 255;
+  const image = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    const at = (y + y0) * ink.w + x + x0;
+    image.data[i] = image.data[i + 1] = image.data[i + 2] = gray ? ink.gray[at] : ink.on[at] ? 0 : 255;
     image.data[i + 3] = 255;
   }
   g.putImageData(image, 0, 0);
-  const big = document.createElement('canvas');
-  big.width = small.width * scale + pad * 2;
-  big.height = small.height * scale + pad * 2;
-  const b = big.getContext('2d');
-  b.fillStyle = '#fff';
-  b.fillRect(0, 0, big.width, big.height);
-  b.drawImage(small, pad, pad, small.width * scale, small.height * scale);
   await ocr.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: allowed });
-  return (await ocr.recognize(big)).data.text.trim();
+  const found = [];
+  for (const size of [36, 48, 64]) {
+    const big = document.createElement('canvas');
+    big.width = w * size / h + pad * 2;
+    big.height = size + pad * 2;
+    const b = big.getContext('2d');
+    b.fillStyle = '#fff';
+    b.fillRect(0, 0, big.width, big.height);
+    b.imageSmoothingQuality = 'high';
+    b.drawImage(small, pad, pad, w * size / h, size);
+    found.push((await ocr.recognize(big)).data.text.trim());
+  }
+  return found;
 }
+
+// Reads a group of digits. The number of shapes on the screen tells whether any digit was skipped or
+// invented, as happens with "07" and "611". In that case each shape is read alone.
+async function digitsOf(read, runs) {
+  const tall = Math.max(...runs.map(r => r.bottom - r.top + 1));
+  const shapes = runs.filter(r => r.bottom - r.top + 1 > tall * 0.8);
+  const separate = shapes.every(r => r.x1 - r.x0 + 1 < tall * 0.95);
+  const right = t => !separate || t.replace(/\D/g, '').length === shapes.length;
+  const all = (await read(runs, '0123456789.,')).map(t => (right(t) ? t : ''));
+  if (!separate || all.filter(Boolean).length > 1) return all;
+  let one = '';
+  for (const s of shapes) {
+    const [digit, votes] = [...(await read([s], '0123456789')).filter(t => /^\d$/.test(t)).reduce((m, v) => m.set(v, (m.get(v) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1])[0] || ['', 0];
+    // Alone, a "1" and a "0" are often taken for a line and a circle and come back empty.
+    one += votes > 1 ? digit : (s.x1 - s.x0 + 1) < tall * 0.45 ? '1' : '0';
+  }
+  return [...all, one, one];
+}
+
+// Counts how often each number was read.
+const tally = list => list.reduce((votes, n) => (n > 0 ? votes.set(n, (votes.get(n) || 0) + 1) : votes), new Map());
+const best = votes => [...votes].sort((a, b) => b[1] - a[1])[0] || [0, 0];
+const reais = text => (/^\d{1,3}(\.\d{3})*$|^\d+$/.test(text = text.replace(/[.,]$/, '')) ? text.replace(/\./g, '') : '');
+const join = (whole, cents) => {
+  const votes = new Map();
+  const count = list => list.reduce((m, v) => (v ? m.set(v, (m.get(v) || 0) + 1) : m), new Map());
+  for (const [a, n] of count(whole)) for (const [b, m] of count(cents)) votes.set(Number(a + '.' + b), Math.min(n, m));
+  return votes;
+};
 
 // Mercado Livre prints the cents small and raised after the price, so they are read apart.
 async function currentPrice(ocr, canvas, at) {
   const { tall } = at;
-  const ink = inkOf(canvas, at.x + 1, at.y0 - tall * 0.12, tall * 8, tall * 1.37);
-  const runs = [];
-  for (let x = 0; x < ink.w; x++) {
-    let top = -1;
-    let bottom = -1;
-    for (let y = 0; y < ink.h; y++) if (ink.on[y * ink.w + x]) { if (top < 0) top = y; bottom = y; }
-    const last = runs.at(-1);
-    if (top < 0) continue;
-    if (last && last.x1 === x - 1) Object.assign(last, { x1: x, top: Math.min(last.top, top), bottom: Math.max(last.bottom, bottom) });
-    else runs.push({ x0: x, x1: x, top, bottom });
-  }
+  const ink = inkOf(canvas, at.x + 1, at.y0 - tall * 0.12, tall * 11, tall * 1.37);
+  const runs = columns(ink);
   const start = runs.findIndex(r => r.bottom - r.top > tall * 0.8);
-  if (start < 0) return 0;
+  if (start < 0) return { votes: new Map(), off: 0 };
   const base = runs[start].bottom;
   const whole = [];
   const cents = [];
-  for (const r of runs.slice(start)) {
+  let next = start;
+  for (; next < runs.length; next++) {
+    const r = runs[next];
     const gap = r.x0 - (cents.at(-1) || whole.at(-1) || r).x1;
     if (gap > tall * 0.45) break;
     const raised = r.bottom < base - tall * 0.25;
-    if (raised && r.bottom - r.top > tall * 0.3) cents.push(r);
-    else if (cents.length || raised) break;
+    const digit = r.bottom - r.top > tall * 0.3;
+    if (raised && digit && r.x1 - r.x0 < tall) cents.push(r);
+    else if (cents.length || raised || (whole.length && digit && r.bottom - r.top < tall * 0.8)) break;
+    // The badge with the discount is a solid block, wider than any digit.
+    else if (whole.length && r.x1 - r.x0 > tall * 1.6) break;
     else whole.push(r);
   }
-  const read = list => digits(ocr, ink, list[0].x0, list.at(-1).x1, Math.min(...list.map(r => r.top)), Math.max(...list.map(r => r.bottom)), '0123456789.,');
-  const main = (await read(whole)).replace(/[.,]$/, '');
-  // Two separate readings have to agree on the price, otherwise only the advertised discount can confirm it.
-  at.sure = at.raw.startsWith(main.split(',')[0].replace(/\D/g, ''));
-  if (!cents.length) return number(main);
-  let small = (await read(cents)).replace(/\D/g, '');
-  if (small.length !== 2 && cents.length === 2) small = ((await read([cents[0]])) + (await read([cents[1]]))).replace(/\D/g, '');
-  // Without both digits the price would be wrong, so it is left for the person to type.
-  return small.length === 2 && !main.includes(',') ? number(main + ',' + small) : 0;
+  const read = (list, allowed) => readings(ocr, ink, list[0].x0, list.at(-1).x1, Math.min(...list.map(r => r.top)), Math.max(...list.map(r => r.bottom)), allowed, true);
+  const main = await digitsOf(read, whole);
+  let votes;
+  if (cents.length) {
+    const small = (await digitsOf(read, cents)).map(t => (/^\d\d$/.test(t) ? t : ''));
+    const big = main.map(reais);
+    const typical = big.find(Boolean);
+    if (typical && at.raw.length >= typical.length) big.push(at.raw.slice(0, typical.length));
+    votes = join(big, small);
+  } else votes = tally(main.map(number));
+
+  let off = 0;
+  const badge = runs[next];
+  if (badge && badge.x0 - (cents.at(-1) || whole.at(-1)).x1 < tall * 1.2) {
+    const from = ink.x + badge.x0;
+    const box = inkOf(canvas, from + 2, at.y0 + tall * 0.12, Math.min(tall * 3.6, badge.x1 - badge.x0 > tall * 1.6 ? badge.x1 - badge.x0 - 4 : tall * 3.6), tall * 0.85);
+    const said = (await readings(ocr, box, 0, box.w - 1, 0, box.h - 1, '0123456789% OF', true)).map(t => Number((t.match(/^\W*(\d{1,2})\s*%/) || [])[1] || 0));
+    off = best(tally(said))[0];
+  }
+  return { votes, off };
 }
 
 // The old price sits right above, crossed out, sometimes in separate pieces ("R$", reais, raised cents).
@@ -124,13 +191,13 @@ async function oldPrice(ocr, canvas, at) {
       run = 0;
     }
   }
-  if (!strike) return 0;
+  if (!strike) return new Map();
   const filled = y => { for (let x = 0; x < ink.w; x++) if (on(x, y)) return true; return false; };
   let top = strike.y;
   let bottom = strike.y;
   while (top > 0 && filled(top - 1)) top--;
   while (bottom < ink.h - 1 && filled(bottom + 1)) bottom++;
-  if (bottom - top > tall * 1.6) return 0;
+  if (bottom - top > tall * 1.6) return new Map();
 
   const pieces = [];
   for (let x = 0; x < ink.w; x++) {
@@ -160,14 +227,13 @@ async function oldPrice(ocr, canvas, at) {
     while (p.bottom > below && !used(p.bottom)) p.bottom--;
     struck.push(p);
   }
-  const read = (p, allowed) => digits(ocr, ink, p.x0, p.x1, p.top, p.bottom, allowed);
-  if (struck.length === 1) return number(await read(struck[0], 'R$0123456789.,'));
-  if (struck.length < 2 || struck.length > 3) return 0;
+  const read = (p, allowed) => readings(ocr, ink, p.x0, p.x1, p.top, p.bottom, allowed, false);
+  if (struck.length === 1) return tally((await read(struck[0], 'R$0123456789.,')).map(number));
+  if (struck.length < 2 || struck.length > 3) return new Map();
   const [, whole, cents] = struck;
-  const reais = (await read(whole, '0123456789.,')).replace(/[.,]$/, '');
-  if (!cents) return number(reais);
-  const small = (await read(cents, '0123456789')).replace(/\D/g, '');
-  return small.length === 2 ? number(reais + ',' + small) : 0;
+  const big = await read(whole, '0123456789.,');
+  if (!cents) return tally(big.map(number));
+  return join(big.map(reais), (await read(cents, '0123456789')).map(t => (/^\d\d$/.test(t) ? t : '')));
 }
 
 // Parts of the page that are not the title. Most only count at the start of a line, because words
@@ -181,10 +247,10 @@ const liters = t => (/copo|garrafa|caneca|jarra|panela|squeeze|t[eé]rmic|fryer|
 function interpret(lines, canvas) {
   const { width, height } = canvas;
   const main = lines
-    .filter(l => !/\d+\s*x\b|parcel|economi|ganh|acima de|a partir/i.test(l.text))
-    .map(l => price(l.words.flatMap(w => w.symbols)))
-    .reduce((a, b) => (b && (!a || b.tall > a.tall * 1.05) ? b : a), null);
-  const off = main && lines.filter(l => Math.abs((l.bbox.y0 + l.bbox.y1 - main.y0 - main.y1) / 2) < main.tall * 1.5).map(l => l.text.match(/(\d{1,2})\s*%\s*OFF/i)).find(Boolean);
+    .filter(l => !/\d+\s*x\b|parcel|economi|ganh|acima de|a partir|outros meios|^\W*ou\b|\bcada\b|por unidade/i.test(l.text))
+    .map(l => price(l))
+    .map(p => p && measure(canvas, p))
+    .reduce((a, b) => (b && (!a || b.tall > a.tall * 1.1) ? b : a), null);
   const limit = main ? main.y0 - main.tall * 1.6 : height;
   const groups = [];
   for (const l of lines) {
@@ -232,7 +298,7 @@ function interpret(lines, canvas) {
     }
     area = [trim, top, width - trim, bottom];
   }
-  return { titulo: title ? liters(title.text).slice(0, 160) : '', main, off: off ? Number(off[1]) : 0, area };
+  return { titulo: title ? liters(title.text).slice(0, 160) : '', main, area };
 }
 
 export async function lerPrint(canvas) {
@@ -241,12 +307,19 @@ export async function lerPrint(canvas) {
   await ocr.setParameters({ tessedit_pageseg_mode: '3', tessedit_char_whitelist: '' });
   const { data } = await ocr.recognize(canvas, {}, { blocks: true, text: false });
   const lines = (data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines)).sort((a, b) => a.bbox.y0 - b.bbox.y0);
-  const { titulo, main, off, area } = interpret(lines, canvas);
-  let por = main ? await currentPrice(ocr, canvas, main) : 0;
-  let de = por ? await oldPrice(ocr, canvas, main) : 0;
-  // The advertised discount has to match, otherwise the old price is left for the person to type.
-  const fits = de > por && off && Math.abs((1 - por / de) * 100 - off) <= 1.5;
-  if (por && !main.sure && !fits) por = 0;
-  if (!por || de <= por || (off && Math.abs((1 - por / de) * 100 - off) > 1.5)) de = 0;
-  return { titulo, por, de, area };
+  const { titulo, main, area } = interpret(lines, canvas);
+  if (!main) return { titulo, por: 0, de: 0, area };
+  const { votes, off } = await currentPrice(ocr, canvas, main);
+  const olds = await oldPrice(ocr, canvas, main);
+
+  // The advertised discount says which readings belong together.
+  let pair = null;
+  if (off) for (const [por, a] of votes) for (const [de, b] of olds) {
+    if (de > por && Math.abs((1 - por / de) * 100 - off) < 1.01 && (!pair || a + b > pair.votes)) pair = { por, de, votes: a + b };
+  }
+  if (pair) return { titulo, por: pair.por, de: pair.de, area };
+  const [por, sure] = best(votes);
+  const [de, agreed] = best(olds);
+  // One lonely reading still goes to the field, marked for the person to check.
+  return { titulo, por, de: por && !off && de > por && agreed > 1 ? de : 0, duvida: por > 0 && sure < 2, area };
 }
